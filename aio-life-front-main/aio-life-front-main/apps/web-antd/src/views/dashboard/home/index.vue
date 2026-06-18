@@ -1,0 +1,523 @@
+<script lang="ts" setup>
+import type { Component } from 'vue';
+
+import type { WorkbenchQuickNavItem } from '@vben/common-ui';
+
+import type { WatchedTaskDetail } from '#/api/core/dashboard';
+
+import { onMounted, onUnmounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
+
+import { WorkbenchQuickNav } from '@vben/common-ui';
+import { useUserStore } from '@vben/stores';
+import { openWindow } from '@vben/utils';
+
+import {
+  getDashboardCardDetail,
+  getDashboardTasks,
+  getWatchedTaskDetails,
+} from '#/api/core/dashboard';
+import { updateTaskDetail } from '#/api/core/todo';
+import {
+  ACTION_OPEN_EXERCISE_MODAL,
+  ACTION_OPEN_TIME_TRACKER_MODAL,
+} from '#/constants/action';
+
+import ExerciseAddModal from '../../my-hub/exercise/components/ExerciseAddModal.vue';
+import TimeTrackerModal from '../../time/time-tracker/components/TimeTrackerModal.vue';
+import AnalysisCard from './components/analysis-card.vue';
+
+interface OverviewItem {
+  icon: Component | string;
+  iconClickUrl?: string;
+  title: string;
+  titleClickUrl?: string;
+  totalTitle?: string;
+  totalValue?: number | string;
+  value?: number | string;
+  valueColor?: string;
+  loading?: boolean;
+  type?: string;
+  refreshInterval?: number;
+}
+
+const overviewItems = ref<OverviewItem[]>([]);
+const loading = ref(true);
+const watchedTasks = ref<WatchedTaskDetail[]>([]);
+const watchedLoading = ref(true);
+const userStore = useUserStore();
+const timeTrackerModalRef = ref();
+const exerciseModalRef = ref();
+const longPressTimer = ref<ReturnType<typeof setTimeout>>();
+const isLongPress = ref(false);
+
+// 定时器管理
+const refreshTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+function startLongPress(item: OverviewItem) {
+  const isTimeTracker = item.title === '时迹' || item.type === 'TIME_TRACKER';
+  const isExercise = item.title === '运动' || item.type === 'EXERCISE';
+
+  if (!isTimeTracker && !isExercise) return;
+
+  isLongPress.value = false;
+  longPressTimer.value = setTimeout(() => {
+    isLongPress.value = true;
+    if (isTimeTracker) {
+      timeTrackerModalRef.value?.open();
+    } else if (isExercise) {
+      exerciseModalRef.value?.open();
+    }
+    // 震动反馈
+    if (navigator.vibrate) {
+      navigator.vibrate(50);
+    }
+  }, 200);
+}
+
+function endLongPress() {
+  if (longPressTimer.value) {
+    clearTimeout(longPressTimer.value);
+    longPressTimer.value = undefined;
+  }
+}
+
+function cancelLongPress() {
+  endLongPress();
+}
+
+async function loadWatchedTasks() {
+  try {
+    watchedLoading.value = true;
+    watchedTasks.value = await getWatchedTaskDetails();
+  } catch (error) {
+    console.error('获取关注的待办失败:', error);
+  } finally {
+    watchedLoading.value = false;
+  }
+}
+
+async function handleCompleteTask(detail: WatchedTaskDetail) {
+  try {
+    await updateTaskDetail({
+      id: detail.id,
+      isCompleted: 1,
+    });
+    await loadWatchedTasks();
+  } catch (error) {
+    console.error('标记完成失败:', error);
+  }
+}
+
+function getPriorityColor(priority: number): string {
+  if (priority === 1) return 'bg-red-500';
+  if (priority === 10) return 'bg-orange-500';
+  return 'bg-gray-400';
+}
+
+function getPriorityLabel(priority: number): string {
+  if (priority === 1) return '高';
+  if (priority === 10) return '中';
+  return '低';
+}
+
+function formatTimeRange(startTime?: string, endTime?: string): string {
+  if (!startTime && !endTime) return '';
+  const formatDate = (dateStr?: string) => {
+    if (!dateStr) return '';
+    const date = new Date(dateStr);
+    return `${date.getMonth() + 1}/${date.getDate()} ${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`;
+  };
+  if (startTime && endTime) {
+    return `${formatDate(startTime)} - ${formatDate(endTime)}`;
+  }
+  return formatDate(startTime) || formatDate(endTime) || '';
+}
+
+function clearCardTimer(type?: string) {
+  if (type && refreshTimers.has(type)) {
+    clearInterval(refreshTimers.get(type));
+    refreshTimers.delete(type);
+  }
+}
+
+function setupCardRefresh(item: OverviewItem) {
+  const { type, refreshInterval } = item;
+  if (!type) return;
+
+  // 清除旧定时器
+  clearCardTimer(type);
+
+  // 如果页面不可见，或者没有设置刷新间隔，则不设置定时器
+  if (
+    document.visibilityState === 'hidden' ||
+    refreshInterval === undefined ||
+    refreshInterval === null ||
+    refreshInterval <= 0
+  ) {
+    return;
+  }
+
+  // 设置新定时器
+  const timer = setInterval(() => {
+    refreshCard(item);
+  }, refreshInterval * 1000);
+
+  refreshTimers.set(type, timer);
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    // 切换回前台时，刷新所有有刷新间隔的卡片
+    overviewItems.value.forEach((item) => {
+      if (item.refreshInterval && item.refreshInterval > 0) {
+        refreshCard(item);
+      }
+    });
+  } else {
+    // 切换到后台时，清除所有定时器
+    refreshTimers.forEach((timer) => clearInterval(timer));
+    refreshTimers.clear();
+  }
+}
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  // 清理所有定时器
+  refreshTimers.forEach((timer) => clearInterval(timer));
+  refreshTimers.clear();
+});
+
+// 获取数据并设置 overviewItems
+onMounted(async () => {
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  try {
+    loading.value = true;
+    loadWatchedTasks();
+    // 1. 获取任务列表
+    const tasks = await getDashboardTasks();
+    const items: OverviewItem[] = [];
+    // 2. 构建初始列表（占位符）
+    tasks.forEach((task) => {
+      items.push({
+        title: task.title,
+        type: task.type,
+        loading: true,
+        icon: task.icon,
+        totalTitle: task.totalTitle,
+        totalValue: '',
+        value: '',
+      });
+    });
+
+    overviewItems.value = items;
+    loading.value = false;
+
+    // 3. 并发获取详情
+
+    // Dashboard Cards
+    tasks.forEach(async (task) => {
+      try {
+        const res = await getDashboardCardDetail(task.type);
+        const index = overviewItems.value.findIndex(
+          (i) => i.type === task.type,
+        );
+        if (index !== -1) {
+          overviewItems.value[index] = {
+            ...overviewItems.value[index],
+            ...res,
+            loading: false,
+          };
+          setupCardRefresh(overviewItems.value[index]);
+        }
+      } catch (error) {
+        console.error(`Failed to fetch card ${task.type}`, error);
+      }
+    });
+  } catch (error) {
+    console.error('获取仪表盘数据失败:', error);
+    loading.value = false;
+  }
+});
+
+async function refreshCard(item: OverviewItem) {
+  if (item.loading || !item.type) {
+    return;
+  }
+
+  try {
+    item.loading = true;
+    const res = await getDashboardCardDetail(item.type);
+
+    Object.assign(item, res, { loading: false });
+    setupCardRefresh(item);
+  } catch (error) {
+    console.error(`Failed to refresh card ${item.title}`, error);
+    item.loading = false;
+  }
+}
+
+function handleCardClick(item: OverviewItem) {
+  if (isLongPress.value) {
+    isLongPress.value = false;
+    return;
+  }
+  refreshCard(item);
+}
+
+function handleTitleClick(url: string) {
+  if (url === ACTION_OPEN_TIME_TRACKER_MODAL) {
+    timeTrackerModalRef.value?.open();
+  } else if (url === ACTION_OPEN_EXERCISE_MODAL) {
+    exerciseModalRef.value?.open();
+  }
+}
+
+function handleTimeTrackerSuccess() {
+  overviewItems.value.forEach((item) => {
+    if (
+      item.titleClickUrl === ACTION_OPEN_TIME_TRACKER_MODAL ||
+      item.iconClickUrl === ACTION_OPEN_TIME_TRACKER_MODAL
+    ) {
+      refreshCard(item);
+    }
+  });
+}
+
+function handleExerciseSuccess() {
+  overviewItems.value.forEach((item) => {
+    if (
+      item.titleClickUrl === ACTION_OPEN_EXERCISE_MODAL ||
+      item.iconClickUrl === ACTION_OPEN_EXERCISE_MODAL
+    ) {
+      refreshCard(item);
+    }
+  });
+}
+
+const quickNavItems: WorkbenchQuickNavItem[] = [
+  {
+    color: '#1fdaca',
+    icon: 'mdi:history',
+    title: '时迹',
+    url: '/time/time-tracker',
+  },
+  {
+    color: '#bf0c2c',
+    icon: 'mdi:run-fast',
+    title: '运动',
+    url: '/my-hub/exercise',
+  },
+  {
+    color: '#e18525',
+    icon: 'mdi:clipboard-text-clock-outline',
+    title: '待办',
+    url: '/task-center/todo',
+  },
+  {
+    color: '#3fb27f',
+    icon: 'mdi:lightbulb-on-outline',
+    title: '闪念',
+    url: '/think',
+  },
+  {
+    color: '#1f2328',
+    icon: 'carbon:logo-github',
+    title: 'GitHub',
+    url: '/coding/github',
+  },
+  {
+    color: '#ffa116',
+    icon: 'devicon:leetcode',
+    title: 'LeetCode',
+    url: '/coding/leetcode',
+  },
+];
+
+const router = useRouter();
+
+function navTo(nav: WorkbenchQuickNavItem) {
+  if (nav.url?.startsWith('http')) {
+    openWindow(nav.url);
+    return;
+  }
+  if (nav.url) {
+    router.push(nav.url);
+  }
+}
+
+function handleQuickNavLongPress(nav: WorkbenchQuickNavItem) {
+  if (nav.title === '时迹' || nav.url?.includes('time-tracker')) {
+    timeTrackerModalRef.value?.open();
+  } else if (nav.title === '运动' || nav.url?.includes('exercise')) {
+    exerciseModalRef.value?.open();
+  }
+}
+</script>
+
+<template>
+  <div class="p-3 sm:p-5">
+    <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <template v-if="loading && overviewItems.length === 0">
+        <AnalysisCard v-for="i in 4" :key="i" loading />
+      </template>
+      <template v-else>
+        <AnalysisCard
+          v-for="item in overviewItems"
+          :key="item.type || item.title"
+          :loading="item.loading"
+          :icon="item.icon"
+          :icon-click-url="item.iconClickUrl"
+          :title="item.title"
+          :title-click-url="item.titleClickUrl"
+          :total-title="item.totalTitle"
+          :total-value="item.totalValue"
+          :value="item.value"
+          :value-color="item.valueColor"
+          class="cursor-pointer"
+          @click="handleCardClick(item)"
+          @mousedown="startLongPress(item)"
+          @touchstart="startLongPress(item)"
+          @mouseup="endLongPress"
+          @touchend="endLongPress"
+          @mouseleave="cancelLongPress"
+          @touchmove="cancelLongPress"
+          @title-click="handleTitleClick"
+        />
+      </template>
+    </div>
+    <div class="mt-5 grid gap-4 lg:grid-cols-2">
+      <WorkbenchQuickNav
+        :items="quickNavItems"
+        title="快捷导航"
+        @click="navTo"
+        @long-press="handleQuickNavLongPress"
+      />
+      <div
+        v-if="watchedTasks.length > 0 || !watchedLoading"
+        class="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm transition-all dark:border-gray-800 dark:bg-gray-800/50"
+      >
+        <div class="mb-4 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span
+              class="cursor-pointer select-none text-base font-semibold"
+              @click="loadWatchedTasks"
+              >关注待办</span
+            >
+          </div>
+          <div v-if="watchedTasks.length > 0" class="text-xs text-gray-400">
+            {{ watchedTasks.length }} 个任务
+          </div>
+        </div>
+
+        <div v-if="watchedLoading" class="py-10 text-center">
+          <div
+            class="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-gray-200 border-t-amber-500"
+          ></div>
+        </div>
+
+        <div
+          v-else-if="watchedTasks.length === 0"
+          class="rounded-xl border border-dashed border-gray-200 py-10 text-center dark:border-gray-700"
+        >
+          <svg
+            class="mx-auto mb-2 size-10 text-gray-300 dark:text-gray-600"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.5"
+              d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
+            />
+          </svg>
+          <p class="text-sm text-gray-400">暂无关注的待办</p>
+          <p class="mt-1 text-xs text-gray-400">在任务详情中点击星标关注</p>
+        </div>
+
+        <div v-else class="space-y-1">
+          <div
+            v-for="(task, index) in watchedTasks"
+            :key="task.id"
+            class="group relative flex items-center gap-3 rounded-xl p-2.5 transition-all hover:bg-gray-50 dark:hover:bg-gray-800/50"
+            :style="{ animationDelay: `${index * 50}ms` }"
+          >
+            <button
+              class="flex-shrink-0 rounded border-2 border-gray-200 p-0.5 transition-all hover:border-green-400 hover:bg-green-50 focus:outline-none focus:ring-0 focus:ring-offset-0 active:outline-none dark:border-gray-600 dark:hover:border-green-500 dark:hover:bg-green-900/20"
+              :class="{
+                'border-green-500 bg-green-500': task.isCompleted === 1,
+              }"
+              @click="handleCompleteTask(task)"
+            >
+              <svg
+                v-if="task.isCompleted === 1"
+                class="size-3 text-white"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="3"
+                  d="M5 13l4 4L19 7"
+                />
+              </svg>
+              <div v-else class="size-3"></div>
+            </button>
+
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <span
+                v-if="task.priority"
+                :class="getPriorityColor(task.priority)"
+                class="rounded px-1.5 py-0.5 text-[10px] font-medium text-white"
+              >
+                {{ getPriorityLabel(task.priority) }}
+              </span>
+              <span
+                class="text-sm font-medium leading-snug text-gray-700 dark:text-gray-200"
+                :class="{
+                  'text-gray-400 line-through': task.isCompleted === 1,
+                }"
+              >
+                {{ task.content }}
+              </span>
+              <span
+                v-if="task.taskName"
+                class="rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+              >
+                {{ task.taskName }}
+              </span>
+              <span
+                v-if="task.startTime || task.endTime"
+                class="inline-flex items-center gap-1 text-[10px] text-gray-400"
+              >
+                <svg
+                  class="size-2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                  />
+                </svg>
+                {{ formatTimeRange(task.startTime, task.endTime) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <TimeTrackerModal
+      ref="timeTrackerModalRef"
+      @success="handleTimeTrackerSuccess"
+    />
+    <ExerciseAddModal ref="exerciseModalRef" @success="handleExerciseSuccess" />
+  </div>
+</template>

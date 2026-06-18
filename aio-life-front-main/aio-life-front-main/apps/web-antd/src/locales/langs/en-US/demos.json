@@ -1,0 +1,12 @@
+{
+  "title": "Demos",
+  "antd": "AIO-life",
+  "vben": {
+    "title": "Project",
+    "about": "About",
+    "document": "Document",
+    "antdv": "AIO-life Version",
+    "naive-ui": "Naive UI Version",
+    "element-plus": "Element Plus Version"
+  }
+}

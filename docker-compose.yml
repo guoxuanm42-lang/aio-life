@@ -1,0 +1,46 @@
+services:
+  aio-life-serve:
+    build:
+      context: ./aio-life-serve-main/aio-life-serve-main
+      dockerfile: Dockerfile
+    container_name: aio-life-serve
+    ports:
+      - "45678:45678"
+      - "45679:45679"
+    environment:
+      AIO_LIFE_DB_URL: "${AIO_LIFE_DB_URL}"
+      AIO_LIFE_DB_PASSWORD: "${AIO_LIFE_DB_PASSWORD}"
+      AIO_LIFE_REDIS_HOST: "${AIO_LIFE_REDIS_HOST}"
+      AIO_LIFE_REDIS_PORT: "${AIO_LIFE_REDIS_PORT}"
+      AIO_LIFE_REDIS_PASSWORD: "${AIO_LIFE_REDIS_PASSWORD}"
+      MINIO_ENDPOINT: "${MINIO_ENDPOINT}"
+      MINIO_ACCESS_KEY: "${MINIO_USER}"
+      MINIO_SECRET_KEY: "${MINIO_PASSWORD}"
+      MINIO_BUCKET_NAME: "${MINIO_BUCKET_NAME}"
+    depends_on:
+      - minio
+    restart: unless-stopped
+
+  aio-life-front:
+    build:
+      context: ./aio-life-front-main/aio-life-front-main
+      dockerfile: Dockerfile
+    container_name: aio-life-front
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-06-13T11-33-47Z
+    container_name: aio-life-minio
+    command: ["server", "--console-address", ":9001", "/data"]
+    ports:
+      - "${MINIO_PORT}:9000"
+      - "${MINIO_CONSOLE_PORT}:9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_USER}"
+      MINIO_ROOT_PASSWORD: "${MINIO_PASSWORD}"
+    volumes:
+      - ./volumes/minio/data:/data
+    restart: unless-stopped
+

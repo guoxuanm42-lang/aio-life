@@ -1,0 +1,103 @@
+import { requestClient } from '#/api/request';
+
+export interface ExerciseDetail {
+  exerciseTypeId: string;
+  exerciseCount?: number;
+}
+
+/**
+ * 时间记录实体接口
+ */
+export interface TimeRecordEntity {
+  userId: number;
+  categoryId: string;
+  date: string;
+  startTime: number;
+  endTime: number;
+  title: string;
+  description: string;
+  duration: number;
+  isManual: number;
+  id: string;
+  createUser: number;
+  createTime: string;
+  updateTime: string;
+  exercises?: ExerciseDetail[]; // Allow sending exercises to backend
+}
+
+/**
+ * 查询响应数据接口
+ */
+export interface QueryResponse {
+  items: TimeRecordEntity[];
+  total: number;
+}
+
+/**
+ * 查询数据
+ */
+export async function query(data: any): Promise<QueryResponse> {
+  return await requestClient.post('/timeRecord/query', data);
+}
+
+/**
+ * 查询数据
+ */
+export async function queryByDateRange(data: any): Promise<TimeRecordEntity[]> {
+  return await requestClient.post('/timeRecord/queryByDateRange', data);
+}
+
+/**
+ * 根据ID获取详情
+ */
+export async function getById(id: string): Promise<TimeRecordEntity> {
+  return await requestClient.get(`/timeRecord/${id}`);
+}
+
+/**
+ * 更新数据
+ */
+export async function update(data: Partial<TimeRecordEntity>): Promise<void> {
+  return await requestClient.post('/timeRecord/update', data);
+}
+
+/**
+ * 保存数据
+ */
+export async function save(data: Partial<TimeRecordEntity>): Promise<boolean> {
+  return await requestClient.post('/timeRecord/save', data);
+}
+
+/**
+ * 删除数据
+ */
+export async function deleteData(data: { id: string }): Promise<void> {
+  return await requestClient.post('/timeRecord/delete', data);
+}
+
+/**
+ * 删除数据
+ */
+export async function deleteByDate(data: { date: string }): Promise<void> {
+  return await requestClient.post('/timeRecord/deleteByDate', data);
+}
+
+/**
+ * 获取推荐分类
+ */
+export async function recommendType(params: {
+  date: string;
+  time: number;
+}): Promise<string> {
+  return await requestClient.get('/timeRecord/recommendType', { params });
+}
+
+/**
+ * 获取推荐分类
+ */
+export async function recommendNext(params: { date: string }): Promise<{
+  recommend: TimeRecordEntity;
+  records: TimeRecordEntity[];
+}> {
+  return await requestClient.get('/timeRecord/recommendNext', { params });
+}

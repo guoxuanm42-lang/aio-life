@@ -1,0 +1,129 @@
+<script lang="ts" setup>
+import { onMounted, ref, toRaw } from 'vue';
+
+import { useVbenModal } from '@vben/common-ui';
+
+import { useVbenForm } from '#/adapter/form';
+import { insertOrUpdate } from '#/api/core/sysDictData';
+import { query } from '#/api/core/sysDictType';
+
+defineOptions({
+  name: 'FormModal',
+});
+
+const emit = defineEmits(['tableReload']);
+const tableReload = () => {
+  emit('tableReload');
+};
+
+const dictOptions = ref<Array<{ label: string; value: string }>>([]);
+
+async function loadDictOptions() {
+  try {
+    const res = await query({});
+    dictOptions.value = res.items.map(
+      (item: { dictId: string; dictName: string }) => ({
+        label: item.dictName,
+        value: item.dictId,
+      }),
+    );
+  } catch (error) {
+    console.error('加载字典选项失败:', error);
+  }
+}
+
+onMounted(() => {
+  loadDictOptions();
+});
+
+const [Form, formApi] = useVbenForm({
+  schema: [
+    {
+      component: 'Input',
+      fieldName: 'dictCode',
+      label: 'dictCode',
+      disabled: true,
+      dependencies: {
+        triggerFields: ['dictCode'],
+        show: false,
+      },
+    },
+    {
+      component: 'Select',
+      componentProps: {
+        placeholder: '请选择',
+        options: dictOptions,
+        showSearch: true, // 支持输入查询
+        optionFilterProp: 'label', // 按标签过滤
+        style: { width: '100%' }, // 设置为100%宽度
+      },
+      fieldName: 'dictId',
+      label: '字典类型',
+    },
+    {
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入',
+      },
+      fieldName: 'dictValue',
+      label: '实际值',
+      rules: 'required',
+    },
+    {
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入',
+      },
+      fieldName: 'dictLabel',
+      label: '展示值',
+      rules: 'required',
+    },
+    {
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入',
+      },
+      fieldName: 'dictSort',
+      label: '排序',
+    },
+    {
+      component: 'Input',
+      componentProps: {
+        placeholder: '请输入',
+      },
+      fieldName: 'remark',
+      label: '备注',
+    },
+  ],
+  showDefaultActions: false,
+  submitOnEnter: true,
+});
+const [Modal, modalApi] = useVbenModal({
+  onCancel() {
+    modalApi.close();
+  },
+  onConfirm: async () => {
+    const newVar = await formApi.submitForm();
+    await insertOrUpdate(toRaw(newVar));
+    modalApi.close();
+    tableReload();
+  },
+  onOpenChange(isOpen: boolean) {
+    if (isOpen) {
+      const { values } = modalApi.getData<Record<string, any>>();
+      if (values) {
+        formApi.setValues(values);
+      }
+    }
+  },
+  title: '字典数据',
+  centered: true,
+  contentClass: 'flex-initial',
+  class: 'sm:max-w-[500px]',
+});
+</script>
+<template>
+  <Modal>
+    <Form />
+  </Modal>
+</template>
